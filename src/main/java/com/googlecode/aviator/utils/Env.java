@@ -26,13 +26,13 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import com.googlecode.aviator.AviatorEvaluatorInstance;
 import com.googlecode.aviator.Expression;
 import com.googlecode.aviator.Feature;
@@ -51,6 +51,8 @@ import com.googlecode.aviator.runtime.type.Range;
  */
 public class Env implements Map<String, Object>, Serializable {
   private static final long serialVersionUID = -7793716992176999689L;
+  private static final int MAX_RESOLVED_CLASS_CACHE_SIZE = 64;
+  private static final Object FUNCTION_ARGUMENT_NOT_FOUND = new Object();
 
   /** Default values map. */
   private final Map<String, Object> mDefaults;
@@ -69,8 +71,8 @@ public class Env implements Map<String, Object>, Serializable {
 
   private List<String> importedPackages;
 
-  // Caching resolved classes
-  private transient Map<String/* class name */, Class<?>> resolvedClasses;
+  // Lazily created class-resolution context and local result cache.
+  private transient ClassResolutionState classResolutionState;
 
   public static final Map<String, Object> EMPTY_ENV = Collections.emptyMap();
 
@@ -100,11 +102,22 @@ public class Env implements Map<String, Object>, Serializable {
    */
   public Env(final Map<String, Object> defaults) {
     this.mDefaults = defaults;
+    inheritClassResolutionState(defaults);
   }
 
   public Env(final Map<String, Object> defaults, final Map<String, Object> overrides) {
     this.mDefaults = defaults;
     this.mOverrides = overrides;
+    inheritClassResolutionState(defaults);
+  }
+
+  private void inheritClassResolutionState(final Map<String, Object> defaults) {
+    if (defaults instanceof Env && defaults.getClass() == Env.class) {
+      ClassResolutionState state = ((Env) defaults).classResolutionState;
+      if (state != null && state.isValid()) {
+        this.classResolutionState = state;
+      }
+    }
   }
 
   public void setmOverrides(final Map<String, Object> mOverrides) {
@@ -148,8 +161,10 @@ public class Env implements Map<String, Object>, Serializable {
     if (this.importedSymbols == null) {
       this.importedSymbols = new ArrayList<>();
     }
-    this.importedSymbols.add(sym);
-    invalidateCache();
+    if (!this.importedSymbols.contains(sym)) {
+      this.importedSymbols.add(sym);
+      invalidateCache();
+    }
     return sym;
   }
 
@@ -157,15 +172,81 @@ public class Env implements Map<String, Object>, Serializable {
     if (this.importedPackages == null) {
       this.importedPackages = new ArrayList<>();
     }
-    this.importedPackages.add(sym);
-    invalidateCache();
+    if (!this.importedPackages.contains(sym)) {
+      this.importedPackages.add(sym);
+      invalidateCache();
+    }
     return sym;
   }
 
   private void invalidateCache() {
-    if (this.resolvedClasses != null) {
-      this.resolvedClasses.clear();
+    ClassResolutionState state = this.classResolutionState;
+    if (state != null) {
+      if (state.owner != this && state.isValid() && state.owner.classResolutionState == state) {
+        state.owner.classResolutionState = new ClassResolutionState(state);
+      }
+      state.invalidate();
     }
+    this.classResolutionState = null;
+  }
+
+  /** Returns the immutable class-symbol cache context for a standard Env graph. */
+  public final Object getClassSymbolCacheContext() {
+    if (getClass() != Env.class) {
+      return null;
+    }
+    ClassResolutionState state = getDefaultClassResolutionState();
+    return state == null ? null : state.context;
+  }
+
+  private static boolean isEmpty(final List<String> values) {
+    return values == null || values.isEmpty();
+  }
+
+  private ClassResolutionState getDefaultClassResolutionState() {
+    if (getClass() != Env.class) {
+      return null;
+    }
+    ClassResolutionState state = this.classResolutionState;
+    if (state != null && state.owner == this && state.isValid()) {
+      return state;
+    }
+    final boolean hasImports = !isEmpty(this.importedPackages) || !isEmpty(this.importedSymbols);
+    if (!hasImports && this.mDefaults instanceof Env && this.mDefaults.getClass() == Env.class) {
+      if (state != null && state.isValid()) {
+        return state;
+      }
+      state = ((Env) this.mDefaults).getDefaultClassResolutionState();
+      this.classResolutionState = state;
+      return state;
+    }
+
+    ClassResolutionState parentState = null;
+    Object parentContext = null;
+    if (this.mDefaults instanceof Env) {
+      Env parent = (Env) this.mDefaults;
+      if (parent.getClass() == Env.class) {
+        parentState = parent.getDefaultClassResolutionState();
+        if (parentState == null) {
+          invalidateCache();
+          return null;
+        }
+        parentContext = parentState.context;
+      } else {
+        invalidateCache();
+        return null;
+      }
+    }
+
+    if (state != null && state.matches(this, parentState)) {
+      return state;
+    }
+    if (state != null) {
+      state.invalidate();
+    }
+    state = new ClassResolutionState(this, parentState, parentContext);
+    this.classResolutionState = state;
+    return state;
   }
 
   public AviatorEvaluatorInstance getInstance() {
@@ -191,7 +272,7 @@ public class Env implements Map<String, Object>, Serializable {
     }
   }
 
-  private String findSymbol(final String name) throws ClassNotFoundException {
+  private String findSymbol(final String name) {
     final String postfix = "." + name;
     String targetSym = null;
     if (this.importedSymbols != null) {
@@ -211,10 +292,49 @@ public class Env implements Map<String, Object>, Serializable {
 
   public Class<?> resolveClassSymbol(final String name, final boolean checkIfAllow)
       throws ClassNotFoundException {
-    // from cache
-    Class<?> clazz = retrieveFromCache(name);
-    if (clazz == NullClass.class) {
+    Class<?> clazz = resolveClassSymbolIfPresentDefault(name, checkIfAllow);
+    if (clazz == null) {
       throw new ClassNotFoundException(name);
+    }
+    return clazz;
+  }
+
+  public Class<?> resolveClassSymbolIfPresent(final String name) {
+    return resolveClassSymbolIfPresent(name, true);
+  }
+
+  /**
+   * Resolves a class without throwing for a miss while preserving legacy resolver overrides.
+   */
+  public final Class<?> resolveClassSymbolIfPresentWithLegacyFallback(final String name,
+      final boolean checkIfAllow) {
+    if (getClass() == Env.class) {
+      return resolveClassSymbolIfPresentDefault(name, checkIfAllow);
+    }
+    return resolveClassSymbolIfPresentLegacy(name);
+  }
+
+  public Class<?> resolveClassSymbolIfPresent(final String name, final boolean checkIfAllow) {
+    if (getClass() == Env.class) {
+      return resolveClassSymbolIfPresentDefault(name, checkIfAllow);
+    }
+    return resolveClassSymbolIfPresentLegacy(name);
+  }
+
+  private Class<?> resolveClassSymbolIfPresentLegacy(final String name) {
+    try {
+      return resolveClassSymbol(name);
+    } catch (ClassNotFoundException e) {
+      return null;
+    }
+  }
+
+  private Class<?> resolveClassSymbolIfPresentDefault(final String name,
+      final boolean checkIfAllow) {
+    ClassResolutionState state = getClass() == Env.class ? getDefaultClassResolutionState() : null;
+    Class<?> clazz = state == null ? null : state.get(name);
+    if (clazz == NullClass.class) {
+      return null;
     }
     if (clazz == null) {
       if (name.contains(".")) {
@@ -232,16 +352,21 @@ public class Env implements Map<String, Object>, Serializable {
         }
         // try to find from parent env.
         if (clazz == null && this.mDefaults instanceof Env) {
-          clazz = ((Env) this.mDefaults).resolveClassSymbol(name, checkIfAllow);
+          clazz = ((Env) this.mDefaults).resolveClassSymbolIfPresentWithLegacyFallback(name,
+              checkIfAllow);
         }
       }
     }
 
     if (clazz == null) {
-      put2cache(name, NullClass.class);
-      throw new ClassNotFoundException(name);
+      if (state != null) {
+        state.put(name, NullClass.class);
+      }
+      return null;
     }
-    put2cache(name, clazz);
+    if (state != null) {
+      state.put(name, clazz);
+    }
     return this.instance.checkIfClassIsAllowed(checkIfAllow, clazz);
   }
 
@@ -258,24 +383,12 @@ public class Env implements Map<String, Object>, Serializable {
     return clazz;
   }
 
-  private Class<?> resolveFromImportedSymbols(final String name, Class<?> clazz)
-      throws ClassNotFoundException {
+  private Class<?> resolveFromImportedSymbols(final String name, Class<?> clazz) {
     final String classSym = findSymbol(name);
     if (classSym != null) {
       clazz = classForName(classSym);
     }
     return clazz;
-  }
-
-  private void put2cache(final String name, final Class<?> ret) {
-    if (this.resolvedClasses == null) {
-      this.resolvedClasses = new HashMap<>();
-    }
-    this.resolvedClasses.put(name, ret);
-  }
-
-  private Class<?> retrieveFromCache(final String name) {
-    return this.resolvedClasses != null ? this.resolvedClasses.get(name) : null;
   }
 
   private Class<?> classForName(final String name) {
@@ -311,6 +424,32 @@ public class Env implements Map<String, Object>, Serializable {
     Map<String, Object> overrides = getmOverrides(true);
     return overrides.containsKey(key)
         || (this.mDefaults != overrides ? this.mDefaults.containsKey(key) : false);
+  }
+
+  /** Checks whether a lambda argument symbol is defined, including internal variables. */
+  public boolean containsKeyForFunctionArgument(final Object key) {
+    return INTERNAL_VARIABLES.containsKey(key) || containsKey(key);
+  }
+
+  /**
+   * Gets a lambda argument value while distinguishing a missing key from an explicit null.
+   */
+  public Object getValueForFunctionArgument(final Object key) {
+    if (INTERNAL_VARIABLES.containsKey(key)) {
+      return get(key);
+    }
+    Object value = get(key);
+    if (value != null) {
+      return value;
+    }
+    if (containsKey(key)) {
+      return null;
+    }
+    return FUNCTION_ARGUMENT_NOT_FOUND;
+  }
+
+  public static boolean isFunctionArgumentNotFound(final Object value) {
+    return value == FUNCTION_ARGUMENT_NOT_FOUND;
   }
 
   /**
@@ -609,5 +748,129 @@ public class Env implements Map<String, Object>, Serializable {
    * Default Value when cannot resolve class symbol.
    */
   static class NullClass {
+  }
+
+  private static final class ClassResolutionState {
+    private final Env owner;
+    private final ClassResolutionState parentState;
+    private final Object context;
+    private boolean valid = true;
+    private volatile ConcurrentHashMap<String, Class<?>> resolvedClasses;
+
+    private ClassResolutionState(final Env owner, final ClassResolutionState parentState,
+        final Object parentContext) {
+      this.owner = owner;
+      this.parentState = parentState;
+      if (isEmpty(owner.importedPackages) && isEmpty(owner.importedSymbols)) {
+        this.context = parentContext == null ? ClassSymbolContext.EMPTY : parentContext;
+      } else {
+        this.context =
+            new ClassSymbolContext(owner.importedPackages, owner.importedSymbols, parentContext);
+      }
+    }
+
+    private ClassResolutionState(final ClassResolutionState state) {
+      this.owner = state.owner;
+      this.parentState = state.parentState;
+      this.context = state.context;
+      this.resolvedClasses = state.resolvedClasses;
+    }
+
+    private boolean isValid() {
+      ClassResolutionState state = this;
+      while (state != null) {
+        if (!state.valid) {
+          return false;
+        }
+        state = state.parentState;
+      }
+      return true;
+    }
+
+    private boolean matches(final Env owner, final ClassResolutionState parentState) {
+      return isValid() && this.owner == owner && this.parentState == parentState;
+    }
+
+    private Class<?> get(final String name) {
+      ConcurrentHashMap<String, Class<?>> classes = this.resolvedClasses;
+      return classes == null ? null : classes.get(name);
+    }
+
+    private void put(final String name, final Class<?> clazz) {
+      ConcurrentHashMap<String, Class<?>> classes = this.resolvedClasses;
+      if (classes == null) {
+        synchronized (this) {
+          classes = this.resolvedClasses;
+          if (classes == null) {
+            classes = new ConcurrentHashMap<String, Class<?>>();
+            this.resolvedClasses = classes;
+          }
+        }
+      }
+      if (classes.containsKey(name)) {
+        return;
+      }
+      synchronized (classes) {
+        if (classes.size() < MAX_RESOLVED_CLASS_CACHE_SIZE) {
+          classes.putIfAbsent(name, clazz);
+        }
+      }
+    }
+
+    private void invalidate() {
+      this.valid = false;
+      this.resolvedClasses = null;
+    }
+
+  }
+
+  private static final class ClassSymbolContext {
+    private static final ClassSymbolContext EMPTY = new ClassSymbolContext(null, null, null);
+
+    private final List<String> importedPackages;
+    private final List<String> importedSymbols;
+    private final Object parentContext;
+    private final int hashCode;
+
+    private ClassSymbolContext(final List<String> importedPackages,
+        final List<String> importedSymbols, final Object parentContext) {
+      this.importedPackages = immutableCopy(importedPackages);
+      this.importedSymbols = immutableCopy(importedSymbols);
+      this.parentContext = parentContext;
+      int hash = this.importedPackages.hashCode();
+      hash = 31 * hash + this.importedSymbols.hashCode();
+      hash = 31 * hash + (this.parentContext == null ? 0 : this.parentContext.hashCode());
+      this.hashCode = hash;
+    }
+
+    private static List<String> immutableCopy(final List<String> values) {
+      if (values == null || values.isEmpty()) {
+        return Collections.emptyList();
+      }
+      return Collections.unmodifiableList(new ArrayList<String>(values));
+    }
+
+    private static boolean equals(final Object left, final Object right) {
+      return left == right || (left != null && left.equals(right));
+    }
+
+    @Override
+    public boolean equals(final Object obj) {
+      if (this == obj) {
+        return true;
+      }
+      if (!(obj instanceof ClassSymbolContext)) {
+        return false;
+      }
+      ClassSymbolContext other = (ClassSymbolContext) obj;
+      return this.importedPackages.equals(other.importedPackages)
+          && this.importedSymbols.equals(other.importedSymbols)
+          && equals(this.parentContext, other.parentContext);
+    }
+
+    @Override
+    public int hashCode() {
+      return this.hashCode;
+    }
   }
 }

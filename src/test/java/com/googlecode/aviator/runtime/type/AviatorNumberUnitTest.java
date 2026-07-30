@@ -67,6 +67,7 @@ public class AviatorNumberUnitTest {
     env.put("shortType", (short) 1000);
     env.put("intType", 500);
     env.put("longType", (long) 2000);
+    env.put("unknow", null);
 
     assertTrue(a.innerCompare(longType, env) < 0);
     assertTrue(a.innerCompare(byteType, env) > 0);

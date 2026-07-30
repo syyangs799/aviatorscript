@@ -139,8 +139,9 @@ public class GrammarUnitTest {
       this.instance.setOption(Options.NIL_WHEN_PROPERTY_NOT_FOUND, false);
     }
 
-    assertFalse((boolean) this.instance.execute("data != nil"));
-    assertTrue((boolean) this.instance.execute("data == nil"));
+    Map<String, Object> nullEnv = AviatorEvaluator.newEnv("data", null);
+    assertFalse((boolean) this.instance.execute("data != nil", nullEnv));
+    assertTrue((boolean) this.instance.execute("data == nil", nullEnv));
   }
 
   @Test
@@ -352,6 +353,7 @@ public class GrammarUnitTest {
   public void testFunctionToString() {
     String expression = "(lambda (x) -> lambda(y) -> lambda(z) -> x + y + z end end end)(appName)";
     HashMap<String, Object> env = new HashMap<>();
+    env.put("appName", null);
     String s = this.instance.execute(expression, env, true).toString();
     assertTrue(s.startsWith("<Lambda,"));
   }
@@ -802,7 +804,8 @@ public class GrammarUnitTest {
   @Test
   public void testMatchWithNull() {
     assertFalse((Boolean) this.instance.execute("nil=~/(?i)^[a-z]+$/"));
-    assertFalse((Boolean) this.instance.execute("a=~/(?i)^[a-z]+$/"));
+    assertFalse(
+        (Boolean) this.instance.execute("a=~/(?i)^[a-z]+$/", AviatorEvaluator.newEnv("a", null)));
   }
 
 
@@ -838,6 +841,7 @@ public class GrammarUnitTest {
   @Test
   public void testCompareString() {
     Map<String, Object> env = createEnv();
+    env.put("not_exists", null);
     assertTrue((Boolean) this.instance.execute("'b'>'a'"));
     assertTrue((Boolean) this.instance.execute("'b'>='a'"));
     assertTrue((Boolean) this.instance.execute("'b'!='a'"));
@@ -1140,8 +1144,9 @@ public class GrammarUnitTest {
    */
   @Test
   public void testNilObject() {
-    assertTrue((Boolean) this.instance.execute("a==nil"));
-    assertTrue((Boolean) this.instance.execute("nil==a"));
+    Map<String, Object> nullEnv = AviatorEvaluator.newEnv("a", null, "b", null);
+    assertTrue((Boolean) this.instance.execute("a==nil", nullEnv));
+    assertTrue((Boolean) this.instance.execute("nil==a", nullEnv));
 
     assertFalse((Boolean) this.instance.execute("3==nil"));
     assertTrue((Boolean) this.instance.execute("3!=nil"));
@@ -1181,10 +1186,11 @@ public class GrammarUnitTest {
     assertTrue((Boolean) this.instance.execute("a>nil", env));
 
     // null == null
-    assertTrue((Boolean) this.instance.execute("a==b"));
-    assertFalse((Boolean) this.instance.execute("'s'==a"));
-    assertTrue((Boolean) this.instance.execute("'s'>=a"));
-    assertTrue((Boolean) this.instance.execute("'s'>a"));
+    assertTrue((Boolean) this.instance.execute("a==b", nullEnv));
+    assertFalse((Boolean) this.instance.execute("'s'==a", nullEnv));
+    assertTrue((Boolean) this.instance.execute("'s'>=a", nullEnv));
+    assertTrue((Boolean) this.instance.execute("'s'>a", nullEnv));
+    env.put("unknow", null);
     assertTrue((Boolean) this.instance.execute("bool>unknow", env));
 
   }

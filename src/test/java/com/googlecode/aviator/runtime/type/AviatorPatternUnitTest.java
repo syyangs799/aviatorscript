@@ -229,6 +229,7 @@ public class AviatorPatternUnitTest {
     Map<String, Object> env = new HashMap<String, Object>();
     env.put("a", 1);
     env.put("s", "hello");
+    env.put("unknow", null);
     try {
       new AviatorPattern("\\d+").innerCompare(new AviatorJavaType("a"), env);
       Assert.fail();

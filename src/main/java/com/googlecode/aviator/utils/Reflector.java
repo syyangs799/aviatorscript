@@ -175,6 +175,17 @@ public class Reflector {
     }
   }
 
+  private static final Object PROPERTY_NOT_FOUND = new Object();
+  private static final Object NULL_PROPERTY_PATH = new Object();
+
+  private static final class PropertyAccessException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    private PropertyAccessException(final Throwable cause) {
+      super(cause);
+    }
+  }
+
   /**
    * static and instance fields property caching
    */
@@ -219,6 +230,21 @@ public class Reflector {
 
   public static Object fastGetProperty(final Object obj, final String name,
       final PropertyType type) {
+    return fastGetProperty(obj, name, type, false);
+  }
+
+  private static Object fastGetProperty(final Object obj, final String name,
+      final PropertyType type, final boolean classifyPropertyNotFound) {
+    if (type == PropertyType.Getter && obj instanceof Map.Entry) {
+      Map.Entry<?, ?> entry = (Map.Entry<?, ?>) obj;
+      if ("key".equals(name)) {
+        return entry.getKey();
+      }
+      if ("value".equals(name)) {
+        return entry.getValue();
+      }
+    }
+
     final Class<?> clazz = type.isStaticProperty() ? (Class<?>) obj : obj.getClass();
     Map<String, PropertyFoundResult> results = null;
 
@@ -253,16 +279,14 @@ public class Reflector {
             type == PropertyType.StaticField ? result.handle.invoke() : result.handle.invoke(obj);
         if (result.isBooleanType && !(ret instanceof Boolean)) {
           putDummyHandle(name, results);
-          return throwNoSuchPropertyException(
-              "Property `" + name + "` not found in java bean: " + obj);
+          return propertyNotFound(obj, name, classifyPropertyNotFound);
         }
         return ret;
       } else {
         if (type == PropertyType.StaticMethod) {
           return null;
         }
-        return throwNoSuchPropertyException(
-            "Property `" + name + "` not found in java bean: " + obj);
+        return propertyNotFound(obj, name, classifyPropertyNotFound);
       }
     } catch (Throwable t) {
       if (!results.containsKey(name)) {
@@ -274,6 +298,27 @@ public class Reflector {
 
   public static Object throwNoSuchPropertyException(final String msg) {
     throw new NoSuchPropertyException(msg);
+  }
+
+  private static Object propertyNotFound(final Object target, final String name,
+      final boolean returnMarker) {
+    if (returnMarker) {
+      return PROPERTY_NOT_FOUND;
+    }
+    return throwNoSuchPropertyException(
+        "Property `" + name + "` not found in java bean: " + target);
+  }
+
+  public static boolean isPropertyNotFound(final Object value) {
+    return value == PROPERTY_NOT_FOUND;
+  }
+
+  public static boolean isNullPropertyPath(final Object value) {
+    return value == NULL_PROPERTY_PATH;
+  }
+
+  public static boolean isPropertyAccessException(final Throwable failure) {
+    return failure instanceof PropertyAccessException;
   }
 
   private static PropertyFoundResult retrieveStaticFieldHandle(
@@ -505,6 +550,12 @@ public class Reflector {
     public static Target withEnv(final Map<String, Object> env) {
       Target t = new Target();
       t.innerEnv = env;
+      return t;
+    }
+
+    public static Target withClass(final Class<?> clazz) {
+      Target t = new Target();
+      t.innerClazz = clazz;
       return t;
     }
   }
@@ -766,6 +817,19 @@ public class Reflector {
   public static Object fastGetProperty(final String name, final String[] names,
       final Map<String, Object> env, final Target target, final boolean tryResolveStaticMethod,
       final int offset, final int len) {
+    return fastGetProperty(name, names, env, target, tryResolveStaticMethod, offset, len, false);
+  }
+
+  public static Object fastGetPropertyForAviator(final String name, final String[] names,
+      final Map<String, Object> env, final Target target, final boolean tryResolveStaticMethod,
+      final int offset, final int len) {
+    return fastGetProperty(name, names, env, target, tryResolveStaticMethod, offset, len, true);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Object fastGetProperty(final String name, final String[] names,
+      final Map<String, Object> env, final Target target, final boolean tryResolveStaticMethod,
+      final int offset, final int len, final boolean classifyPropertyAccessFailure) {
     int max = Math.min(offset + len, names.length);
     for (int i = offset; i < max; i++) {
       String rName = AviatorJavaType.reserveName(names[i]);
@@ -806,11 +870,14 @@ public class Reflector {
 
         if (tryResolveStaticMethod && instance.isFeatureEnabled(Feature.StaticMethods)
             && names.length == 2) {
-          val = fastGetProperty(target.innerClazz, rName, PropertyType.StaticMethod);
+          val = fastGetPathProperty(target.innerClazz, rName, PropertyType.StaticMethod,
+              classifyPropertyAccessFailure);
         } else if (instance.isFeatureEnabled(Feature.StaticFields)) {
-          val = fastGetProperty(target.innerClazz, rName, PropertyType.StaticField);
+          val = fastGetPathProperty(target.innerClazz, rName, PropertyType.StaticField,
+              classifyPropertyAccessFailure);
         } else {
-          val = fastGetProperty(target.innerClazz, rName, PropertyType.Getter);
+          val = fastGetPathProperty(target.innerClazz, rName, PropertyType.Getter,
+              classifyPropertyAccessFailure);
         }
       } else {
         // in the format of a.b.[0].c
@@ -826,13 +893,31 @@ public class Reflector {
         } else {
           if (target.innerEnv != null) {
             val = target.innerEnv.get(rName);
-            if (val == null && i == 0 && env instanceof Env) {
+            boolean found = val != null;
+            if (!found && classifyPropertyAccessFailure) {
+              found = target.innerEnv.containsKey(rName)
+                  || target.innerEnv instanceof Env && AviatorJavaType.reserveName(rName) != null;
+            }
+            if (!found && i == 0 && env instanceof Env) {
               val = AviatorJavaType.tryResolveAsClass(env, rName);
+              found = val != null;
+            }
+            if (!found && classifyPropertyAccessFailure) {
+              return PROPERTY_NOT_FOUND;
             }
           } else {
-            val = fastGetProperty(target.targetObject, rName, PropertyType.Getter);
+            val = fastGetPathProperty(target.targetObject, rName, PropertyType.Getter,
+                classifyPropertyAccessFailure);
           }
         }
+      }
+
+      if (classifyPropertyAccessFailure && val == PROPERTY_NOT_FOUND) {
+        return PROPERTY_NOT_FOUND;
+      }
+
+      if (classifyPropertyAccessFailure && val == null && (arrayIndex >= 0 || keyIndex != null)) {
+        return NULL_PROPERTY_PATH;
       }
 
       if (arrayIndex >= 0) {
@@ -849,7 +934,12 @@ public class Reflector {
       }
       if (keyIndex != null) {
         if (Map.class.isAssignableFrom(val.getClass())) {
-          val = ((Map) val).get(keyIndex);
+          Map map = (Map) val;
+          Object mappedValue = map.get(keyIndex);
+          if (classifyPropertyAccessFailure && mappedValue == null && !map.containsKey(keyIndex)) {
+            return PROPERTY_NOT_FOUND;
+          }
+          val = mappedValue;
         } else {
           throw new IllegalArgumentException(
               "Can't access " + val + " with key `" + keyIndex + "`, it's not a map");
@@ -868,6 +958,9 @@ public class Reflector {
         target.innerEnv = null;
         target.targetObject = null;
       } else if (val == null) {
+        if (classifyPropertyAccessFailure) {
+          return NULL_PROPERTY_PATH;
+        }
         throw new NullPointerException(rName);
       } else {
         target.targetObject = val;
@@ -875,7 +968,22 @@ public class Reflector {
         target.innerClazz = null;
       }
     }
+    if (classifyPropertyAccessFailure) {
+      return PROPERTY_NOT_FOUND;
+    }
     return throwNoSuchPropertyException("Variable `" + name + "` not found in env: " + env);
+  }
+
+  private static Object fastGetPathProperty(final Object target, final String name,
+      final PropertyType type, final boolean classifyPropertyAccessFailure) {
+    if (!classifyPropertyAccessFailure) {
+      return fastGetProperty(target, name, type);
+    }
+    try {
+      return fastGetProperty(target, name, type, true);
+    } catch (Throwable t) {
+      throw new PropertyAccessException(t);
+    }
   }
 
   public static Map<String, List<Method>> findMethodsFromClass(final Class<?> clazz,

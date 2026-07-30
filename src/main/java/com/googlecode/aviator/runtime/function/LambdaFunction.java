@@ -259,10 +259,16 @@ public final class LambdaFunction extends AbstractVariadicFunction {
     for (int i = 0; i < this.params.size(); i++) {
       FunctionParam param = this.params.get(i);
       final AviatorObject arg = args[i];
-      Object value = arg.getValue(parentEnv);
-      if (value == null && arg.getAviatorType() == AviatorType.JavaType
-          && !parentEnv.containsKey(((AviatorJavaType) arg).getName())) {
-        value = RuntimeUtils.getInstance(parentEnv).getFunction(((AviatorJavaType) arg).getName());
+      Object value;
+      if (arg.getClass() == AviatorJavaType.class) {
+        value = ((AviatorJavaType) arg).getValueForFunctionArgument(parentEnv);
+      } else {
+        value = arg.getValue(parentEnv);
+        if (value == null && arg.getAviatorType() == AviatorType.JavaType
+            && !parentEnv.containsKey(((AviatorJavaType) arg).getName())) {
+          value =
+              RuntimeUtils.getInstance(parentEnv).getFunction(((AviatorJavaType) arg).getName());
+        }
       }
       env.override(param.getName(), value);
     }

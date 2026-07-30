@@ -20,6 +20,7 @@ import com.googlecode.aviator.AviatorEvaluatorInstance;
 import com.googlecode.aviator.Expression;
 import com.googlecode.aviator.Options;
 import com.googlecode.aviator.TestUtils;
+import com.googlecode.aviator.exception.ExpressionRuntimeException;
 import com.googlecode.aviator.exception.ExpressionSyntaxErrorException;
 import com.googlecode.aviator.exception.StandardError;
 import com.googlecode.aviator.runtime.JavaMethodReflectionFunctionMissing;
@@ -334,7 +335,7 @@ public class TestScripts {
 
     {
       // for null sequence
-      assertEquals(10, testScript("for_null.av"));
+      assertEquals(10, testScript("for_null.av", "a", null));
       assertEquals(13, testScript("for_null.av", "a", new int[] {1, 2}));
     }
   }
@@ -362,7 +363,12 @@ public class TestScripts {
   public void testLet() {
     assertEquals(1, testScript("let1.av"));
     assertEquals(1, testScript("let2.av"));
-    assertEquals(null, testScript("let3.av"));
+    try {
+      testScript("let3.av");
+      fail();
+    } catch (ExpressionRuntimeException e) {
+      assertEquals("Could not find variable b", e.getMessage());
+    }
     assertEquals(9, testScript("let4.av"));
     assertEquals(9, testScript("let5.av"));
   }

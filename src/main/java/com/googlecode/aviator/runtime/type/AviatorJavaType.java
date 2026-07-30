@@ -24,9 +24,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.regex.Pattern;
+import com.googlecode.aviator.AviatorEvaluatorInstance;
+import com.googlecode.aviator.BaseExpression;
+import com.googlecode.aviator.FunctionMissing;
 import com.googlecode.aviator.Options;
 import com.googlecode.aviator.exception.CompareNotSupportedException;
 import com.googlecode.aviator.exception.ExpressionRuntimeException;
+import com.googlecode.aviator.exception.NoSuchPropertyException;
 import com.googlecode.aviator.lexer.SymbolTable;
 import com.googlecode.aviator.runtime.RuntimeFunctionDelegator;
 import com.googlecode.aviator.runtime.RuntimeUtils;
@@ -343,6 +347,140 @@ public class AviatorJavaType extends AviatorObject {
     return value;
   }
 
+  /**
+   * Resolve this value as a lambda argument while preserving null values and function symbols.
+   *
+   * @param env
+   * @return
+   */
+  public Object getValueForFunctionArgument(final Map<String, Object> env) {
+    if (env == null) {
+      return null;
+    }
+
+    final AviatorEvaluatorInstance instance = RuntimeUtils.getInstance(env);
+    Object value = null;
+    boolean found = false;
+    boolean propertyNotFound = false;
+    final boolean exactNameFound = this.containsDot && containsFunctionArgumentKey(env, this.name);
+    if (this.containsDot && !exactNameFound
+        && instance.getOptionValue(Options.ENABLE_PROPERTY_SYNTAX_SUGAR).bool) {
+      if (this.subNames == null) {
+        this.subNames = Constants.SPLIT_PAT.split(this.name);
+      }
+
+      String rootName = this.subNames[0];
+      int suffixIndex = findRootSuffixIndex(rootName);
+      if (suffixIndex >= 0) {
+        rootName = rootName.substring(0, suffixIndex);
+      }
+
+      Reflector.Target target = Reflector.Target.withEnv(env);
+      int offset = 0;
+      int len = this.subNames.length;
+      if (suffixIndex < 0 && !containsFunctionArgumentKey(env, rootName)
+          && reserveName(rootName) == null) {
+        Class<?> rootClass = null;
+        if (env instanceof Env) {
+          rootClass = resolveClassRoot((Env) env, rootName);
+        }
+        if (rootClass == null) {
+          return resolveFunctionArgumentFallback(instance, true, false);
+        }
+        target = Reflector.Target.withClass(rootClass);
+        offset = 1;
+        len--;
+      }
+
+      try {
+        value = Reflector.fastGetPropertyForAviator(this.name, this.subNames, env, target, false,
+            offset, len);
+        if (Reflector.isNullPropertyPath(value)) {
+          return handlePropertyNotFound(this.name, env, true);
+        } else if (Reflector.isPropertyNotFound(value)) {
+          value = null;
+          propertyNotFound = true;
+        } else {
+          found = true;
+        }
+      } catch (NoSuchPropertyException e) {
+        return handlePropertyAccessFailure(this.name, env, true, e);
+      } catch (Throwable t) {
+        if (Reflector.isPropertyAccessException(t)) {
+          return handlePropertyAccessFailure(this.name, env, true, t.getCause());
+        }
+        return handlePropertyResolutionFailure(this.name, env, true, t);
+      }
+    } else if (!this.containsDot && env instanceof Env) {
+      value = ((Env) env).getValueForFunctionArgument(this.name);
+      found = !Env.isFunctionArgumentNotFound(value);
+      if (!found) {
+        value = null;
+      }
+    } else {
+      value = this.containsDot && !exactNameFound ? null : env.get(this.name);
+      found = value != null || exactNameFound || (!this.containsDot && env.containsKey(this.name))
+          || reserveName(this.name) != null;
+    }
+
+    boolean returnNullWhenFunctionNotFound = false;
+    if (found) {
+      if (!(value instanceof RuntimeFunctionDelegator)) {
+        return value;
+      }
+      value = ((RuntimeFunctionDelegator) value).getValue(env);
+      if (value != null || env.containsKey(this.name)) {
+        return value;
+      }
+      returnNullWhenFunctionNotFound = true;
+    }
+
+    return resolveFunctionArgumentFallback(instance, propertyNotFound,
+        returnNullWhenFunctionNotFound);
+  }
+
+  private static int findRootSuffixIndex(final String rootName) {
+    int suffixIndex = rootName.indexOf('[');
+    int keyIndex = rootName.indexOf('(');
+    if (suffixIndex < 0 || (keyIndex >= 0 && keyIndex < suffixIndex)) {
+      suffixIndex = keyIndex;
+    }
+    return suffixIndex;
+  }
+
+  private static boolean containsFunctionArgumentKey(final Map<String, Object> env,
+      final String name) {
+    if (env instanceof Env) {
+      return ((Env) env).containsKeyForFunctionArgument(name);
+    }
+    return env.containsKey(name);
+  }
+
+  private static Class<?> resolveClassRoot(final Env env, final String rootName) {
+    if (env.getExpression() instanceof BaseExpression) {
+      return ((BaseExpression) env.getExpression()).resolveClassSymbolIfPresent(rootName, env);
+    }
+    return env.resolveClassSymbolIfPresentWithLegacyFallback(rootName, false);
+  }
+
+  private Object resolveFunctionArgumentFallback(final AviatorEvaluatorInstance instance,
+      final boolean propertyNotFound, final boolean returnNullWhenFunctionNotFound) {
+    final AviatorFunction function = instance.getFunctionIfPresent(this.name);
+    if (function != null) {
+      return function;
+    }
+
+    final FunctionMissing functionMissing = instance.getFunctionMissing();
+    if (functionMissing != null) {
+      return new RuntimeFunctionDelegator(this.name, null, functionMissing);
+    }
+    if (returnNullWhenFunctionNotFound || (propertyNotFound
+        && instance.getOptionValue(Options.NIL_WHEN_PROPERTY_NOT_FOUND).bool)) {
+      return null;
+    }
+    throw new ExpressionRuntimeException("Could not find variable " + this.name);
+  }
+
   public Object getValueFromEnv(final String name, final boolean nameContainsDot,
       final Map<String, Object> env, final boolean throwExceptionNotFound) {
     if (env != null) {
@@ -354,7 +492,12 @@ public class AviatorJavaType extends AviatorObject {
         }
         return getProperty(name, this.subNames, env, throwExceptionNotFound, false);
       }
-      return env.get(name);
+      Object value = env.get(name);
+      if (throwExceptionNotFound && value == null && !env.containsKey(name)
+          && reserveName(name) == null) {
+        throw new ExpressionRuntimeException("Could not find variable " + name);
+      }
+      return value;
     }
     return null;
   }
@@ -365,7 +508,33 @@ public class AviatorJavaType extends AviatorObject {
     if (env != null) {
       if (nameContainsDot && RuntimeUtils.getInstance(env)
           .getOptionValue(Options.ENABLE_PROPERTY_SYNTAX_SUGAR).bool) {
-        return getProperty(name, names, env, throwExceptionNotFound, tryResolveStaticMethod);
+        String[] propertyNames = names;
+        if (propertyNames == null) {
+          propertyNames = Constants.SPLIT_PAT.split(name);
+        }
+        String rootName = propertyNames[0];
+        int suffixIndex = findRootSuffixIndex(rootName);
+        if (suffixIndex >= 0) {
+          rootName = rootName.substring(0, suffixIndex);
+        }
+        if (suffixIndex < 0 && !env.containsKey(rootName) && reserveName(rootName) == null) {
+          Class<?> rootClass = null;
+          if (env instanceof Env) {
+            rootClass = resolveClassRoot((Env) env, rootName);
+          }
+          if (rootClass == null) {
+            if (throwExceptionNotFound && !RuntimeUtils.getInstance(env)
+                .getOptionValue(Options.NIL_WHEN_PROPERTY_NOT_FOUND).bool) {
+              throw new ExpressionRuntimeException("Could not find variable " + name);
+            }
+            return null;
+          }
+          return getProperty(name, propertyNames, env, throwExceptionNotFound,
+              tryResolveStaticMethod, Reflector.Target.withClass(rootClass), 1,
+              propertyNames.length - 1);
+        }
+        return getProperty(name, propertyNames, env, throwExceptionNotFound,
+            tryResolveStaticMethod);
       }
       return env.get(name);
     }
@@ -384,7 +553,10 @@ public class AviatorJavaType extends AviatorObject {
     // special processing for define functions.
     if (v instanceof LambdaFunction) {
       // try to define a function
-      Object existsFn = getValue(env);
+      Object existsFn = getValueFromEnv(this.name, false, env, false);
+      if (existsFn instanceof RuntimeFunctionDelegator) {
+        existsFn = ((RuntimeFunctionDelegator) existsFn).getValue(env);
+      }
       if (existsFn instanceof DispatchFunction) {
         // It's already an overload function, install the new branch.
         ((DispatchFunction) existsFn).install((LambdaFunction) v);
@@ -448,33 +620,68 @@ public class AviatorJavaType extends AviatorObject {
 
   public static Object getProperty(final String name, String[] names, final Map<String, Object> env,
       final boolean throwExceptionNotFound, final boolean tryResolveStaticMethod) {
-    try {
-      if (names == null) {
-        names = Constants.SPLIT_PAT.split(name);
-      }
-      return Reflector.fastGetProperty(name, names, env, Reflector.Target.withEnv(env),
-          tryResolveStaticMethod, 0, names.length);
+    if (names == null) {
+      names = Constants.SPLIT_PAT.split(name);
+    }
+    return getProperty(name, names, env, throwExceptionNotFound, tryResolveStaticMethod,
+        Reflector.Target.withEnv(env), 0, names.length);
+  }
 
+  private static Object getProperty(final String name, final String[] names,
+      final Map<String, Object> env, final boolean throwExceptionNotFound,
+      final boolean tryResolveStaticMethod, final Reflector.Target target, final int offset,
+      final int len) {
+    try {
+      Object value = Reflector.fastGetPropertyForAviator(name, names, env, target,
+          tryResolveStaticMethod, offset, len);
+      if (Reflector.isPropertyNotFound(value) || Reflector.isNullPropertyPath(value)) {
+        return handlePropertyNotFound(name, env, throwExceptionNotFound);
+      }
+      return value;
+    } catch (NoSuchPropertyException e) {
+      return handlePropertyAccessFailure(name, env, throwExceptionNotFound, e);
     } catch (Throwable t) {
-      if (RuntimeUtils.getInstance(env).getOptionValue(Options.TRACE_EVAL).bool) {
-        t.printStackTrace();
+      if (Reflector.isPropertyAccessException(t)) {
+        return handlePropertyAccessFailure(name, env, throwExceptionNotFound, t.getCause());
       }
-      if (RuntimeUtils.getInstance(env).getOptionValue(Options.NIL_WHEN_PROPERTY_NOT_FOUND).bool) {
-        return null;
-      } else if (throwExceptionNotFound) {
-        throw new ExpressionRuntimeException("Could not find variable " + name, t);
-      } else {
-        return null;
-      }
+      return handlePropertyResolutionFailure(name, env, throwExceptionNotFound, t);
     }
   }
 
-  public static Object tryResolveAsClass(final Map<String, Object> env, final String rName) {
-    try {
-      return ((Env) env).resolveClassSymbol(rName);
-    } catch (ClassNotFoundException e) {
+  private static Object handlePropertyNotFound(final String name, final Map<String, Object> env,
+      final boolean throwExceptionNotFound) {
+    if (RuntimeUtils.getInstance(env).getOptionValue(Options.NIL_WHEN_PROPERTY_NOT_FOUND).bool) {
       return null;
     }
+    if (throwExceptionNotFound) {
+      throw new ExpressionRuntimeException("Could not find variable " + name);
+    }
+    return null;
+  }
+
+  private static Object handlePropertyAccessFailure(final String name,
+      final Map<String, Object> env, final boolean throwExceptionNotFound,
+      final Throwable failure) {
+    return handlePropertyResolutionFailure(name, env, throwExceptionNotFound, failure);
+  }
+
+  private static Object handlePropertyResolutionFailure(final String name,
+      final Map<String, Object> env, final boolean throwExceptionNotFound,
+      final Throwable failure) {
+    if (RuntimeUtils.getInstance(env).getOptionValue(Options.TRACE_EVAL).bool) {
+      failure.printStackTrace();
+    }
+    if (RuntimeUtils.getInstance(env).getOptionValue(Options.NIL_WHEN_PROPERTY_NOT_FOUND).bool) {
+      return null;
+    }
+    if (throwExceptionNotFound) {
+      throw new ExpressionRuntimeException("Could not find variable " + name, failure);
+    }
+    return null;
+  }
+
+  public static Object tryResolveAsClass(final Map<String, Object> env, final String rName) {
+    return resolveClassRoot((Env) env, rName);
   }
 
   @Override

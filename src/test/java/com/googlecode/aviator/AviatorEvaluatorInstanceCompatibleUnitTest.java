@@ -2,6 +2,7 @@ package com.googlecode.aviator;
 
 import static com.googlecode.aviator.TestUtils.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.fail;
 import java.math.MathContext;
 import org.junit.Before;
@@ -19,6 +20,45 @@ public class AviatorEvaluatorInstanceCompatibleUnitTest extends AviatorEvaluator
     super.setup();
     this.instance.setOption(Options.FEATURE_SET, Feature.getCompatibleFeatures());
   }
+
+
+  @Override
+  @Test(expected = UnsupportedFeatureException.class)
+  public void testDefineLambdaWithNewVariable() {
+    super.testDefineLambdaWithNewVariable();
+  }
+
+
+  @Override
+  @Test
+  public void testLambdaArgumentStaticFieldPrecedesDottedFunction() {
+    Object identity = this.instance.getFunction("identity");
+    this.instance.addFunction("Math.PI", this.instance.getFunction("identity"));
+
+    assertSame(identity, this.instance.execute("lambda(x) -> x end(Math.PI)"));
+  }
+
+
+  @Override
+  @Test(expected = ExpressionRuntimeException.class)
+  public void testLambdaArgumentHonorsLegacyClassResolverOverride() {
+    super.testLambdaArgumentHonorsLegacyClassResolverOverride();
+  }
+
+
+  @Override
+  @Test(expected = ExpressionRuntimeException.class)
+  public void testLambdaArgumentHonorsLegacyResolverBeforeDefaultJavaLangClass() {
+    super.testLambdaArgumentHonorsLegacyResolverBeforeDefaultJavaLangClass();
+  }
+
+
+  @Override
+  @Test(expected = ExpressionRuntimeException.class)
+  public void testExpressionUsesLegacySingleArgumentClassResolverWhenBothOverloadsExist() {
+    super.testExpressionUsesLegacySingleArgumentClassResolverWhenBothOverloadsExist();
+  }
+
 
   @Test
   public void testIssue549() {

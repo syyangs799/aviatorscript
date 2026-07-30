@@ -116,7 +116,12 @@ public class FunctionTest {
     // test undef
     assertEquals(1, this.instance.execute("let x=1; undef(x)"));
     assertFalse((boolean) this.instance.execute("let x=1; undef(x); is_def(x)"));
-    assertEquals(null, this.instance.execute("let x=1; undef(x); return x;"));
+    try {
+      this.instance.execute("let x=1; undef(x); return x;");
+      fail();
+    } catch (ExpressionRuntimeException e) {
+      assertEquals("Could not find variable x", e.getMessage());
+    }
     assertTrue((boolean) this.instance.execute(" let x=1; { undef(x); { is_def(x)} }"));
     assertTrue((boolean) this.instance.execute(" let x=1; { undef(x); } is_def(x)"));
 
@@ -1095,9 +1100,15 @@ public class FunctionTest {
     Map<String, Object> env = createUsersEnv();
     String username = (String) this.instance.execute("#data.[0].name", env);
     assertEquals(username, "张三");
-    this.instance.setOption(Options.ENABLE_PROPERTY_SYNTAX_SUGAR, false);
-    assertNull(this.instance.execute("#data.[0].name", env));
-    this.instance.setOption(Options.ENABLE_PROPERTY_SYNTAX_SUGAR, true);
+    try {
+      this.instance.setOption(Options.ENABLE_PROPERTY_SYNTAX_SUGAR, false);
+      this.instance.execute("#data.[0].name", env);
+      fail();
+    } catch (ExpressionRuntimeException e) {
+      assertEquals("Could not find variable data.[0].name", e.getMessage());
+    } finally {
+      this.instance.setOption(Options.ENABLE_PROPERTY_SYNTAX_SUGAR, true);
+    }
   }
 
   @Test

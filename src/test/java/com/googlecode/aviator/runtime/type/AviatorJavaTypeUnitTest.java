@@ -24,13 +24,152 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.Test;
+import com.googlecode.aviator.AviatorEvaluator;
+import com.googlecode.aviator.AviatorEvaluatorInstance;
+import com.googlecode.aviator.Options;
 import com.googlecode.aviator.exception.ExpressionRuntimeException;
+import com.googlecode.aviator.utils.Env;
 import junit.framework.Assert;
 
 
 public class AviatorJavaTypeUnitTest {
   private enum OperatorType {
     Add, Sub, Mult, Div, Mod
+  }
+
+  private static final class LegacyClassAliasEnv extends Env {
+    private static final long serialVersionUID = 1L;
+
+    @Override
+    public Class<?> resolveClassSymbol(final String name) throws ClassNotFoundException {
+      if ("LegacyMath".equals(name)) {
+        return Math.class;
+      }
+      return super.resolveClassSymbol(name);
+    }
+  }
+
+  private static final class LegacyCheckedClassAliasEnv extends Env {
+    private static final long serialVersionUID = 1L;
+
+    @Override
+    public Class<?> resolveClassSymbol(final String name, final boolean checkIfAllow)
+        throws ClassNotFoundException {
+      if ("LegacyMath".equals(name)) {
+        return Math.class;
+      }
+      return super.resolveClassSymbol(name, checkIfAllow);
+    }
+  }
+
+  @Test(expected = ExpressionRuntimeException.class)
+  public void testGetValueThrowsWhenVariableIsMissing() {
+    AviatorJavaType variable = new AviatorJavaType("a");
+    variable.getValue(new HashMap<String, Object>());
+  }
+
+
+  @Test
+  public void testGetValueReturnsNullWhenVariableIsDefinedAsNull() {
+    AviatorJavaType variable = new AviatorJavaType("a");
+    Map<String, Object> env = new HashMap<String, Object>();
+    env.put("a", null);
+
+    Assert.assertNull(variable.getValue(env));
+  }
+
+
+  @Test
+  public void testGetValueFromEnvReturnsNullWhenMissingVariableIsAllowed() {
+    AviatorJavaType variable = new AviatorJavaType("a");
+
+    Assert.assertNull(variable.getValueFromEnv("a", false, new HashMap<String, Object>(), false));
+  }
+
+
+  @Test
+  public void testGetValueFromEnvReturnsNullWhenEnvIsNull() {
+    AviatorJavaType variable = new AviatorJavaType("a");
+
+    Assert.assertNull(variable.getValueFromEnv("a", false, null, true));
+  }
+
+
+  @Test
+  public void testFunctionArgumentMissingMappedPropertyRespectsNilWhenPropertyNotFound() {
+    AviatorEvaluatorInstance instance = AviatorEvaluator.newInstance();
+    Env env = new Env();
+    env.setInstance(instance);
+    env.put("foo", new HashMap<String, Object>());
+    AviatorJavaType variable = new AviatorJavaType("foo.missing(key).value");
+
+    instance.setOption(Options.NIL_WHEN_PROPERTY_NOT_FOUND, true);
+    Assert.assertNull(variable.getValueForFunctionArgument(env));
+
+    instance.setOption(Options.NIL_WHEN_PROPERTY_NOT_FOUND, false);
+    try {
+      variable.getValueForFunctionArgument(env);
+      Assert.fail();
+    } catch (ExpressionRuntimeException e) {
+      Assert.assertEquals("Could not find variable foo.missing(key).value", e.getMessage());
+    }
+  }
+
+
+  @Test
+  public void testFunctionArgumentMissingTerminalMappedKeyThrows() {
+    AviatorEvaluatorInstance instance = AviatorEvaluator.newInstance();
+    Env env = new Env();
+    env.setInstance(instance);
+    Map<String, Object> foo = new HashMap<String, Object>();
+    foo.put("values", new HashMap<String, Object>());
+    env.put("foo", foo);
+
+    try {
+      new AviatorJavaType("foo.values(missing)").getValueForFunctionArgument(env);
+      Assert.fail();
+    } catch (ExpressionRuntimeException e) {
+      Assert.assertEquals("Could not find variable foo.values(missing)", e.getMessage());
+    }
+  }
+
+
+  @Test
+  public void testFunctionArgumentExplicitNullTerminalMappedKeyIsValid() {
+    AviatorEvaluatorInstance instance = AviatorEvaluator.newInstance();
+    Env env = new Env();
+    env.setInstance(instance);
+    Map<String, Object> values = new HashMap<String, Object>();
+    values.put("missing", null);
+    Map<String, Object> foo = new HashMap<String, Object>();
+    foo.put("values", values);
+    env.put("foo", foo);
+
+    Assert.assertNull(new AviatorJavaType("foo.values(missing)").getValueForFunctionArgument(env));
+  }
+
+
+  @Test
+  public void testFunctionArgumentHonorsLegacyClassResolverOverride() {
+    AviatorEvaluatorInstance instance = AviatorEvaluator.newInstance();
+    LegacyClassAliasEnv env = new LegacyClassAliasEnv();
+    env.setInstance(instance);
+
+    Object value = new AviatorJavaType("LegacyMath.PI").getValueForFunctionArgument(env);
+
+    Assert.assertEquals(Math.PI, ((Double) value).doubleValue(), 0.0d);
+  }
+
+
+  @Test
+  public void testFunctionArgumentHonorsLegacyCheckedClassResolverOverride() {
+    AviatorEvaluatorInstance instance = AviatorEvaluator.newInstance();
+    LegacyCheckedClassAliasEnv env = new LegacyCheckedClassAliasEnv();
+    env.setInstance(instance);
+
+    Object value = new AviatorJavaType("LegacyMath.PI").getValueForFunctionArgument(env);
+
+    Assert.assertEquals(Math.PI, ((Double) value).doubleValue(), 0.0d);
   }
 
 
@@ -453,7 +592,12 @@ public class AviatorJavaTypeUnitTest {
     env.put("dateType", new Date());
 
     assertEquals(0, intType.innerCompare(intType, env));
-    assertEquals(1, intType.innerCompare(new AviatorJavaType("unknow"), env));
+    try {
+      intType.innerCompare(new AviatorJavaType("unknow"), env);
+      Assert.fail();
+    } catch (ExpressionRuntimeException e) {
+      Assert.assertEquals("Could not find variable unknow", e.getMessage());
+    }
     try {
       intType.innerCompare(boolType, env);
       Assert.fail();

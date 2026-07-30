@@ -15,11 +15,11 @@ let a = 1;
   }
   j.assertEquals(a, 5);
   j.assertEquals(b, 6);
-  j.assertEquals(c, nil);
+  j.assertFalse(is_def(c));
   a = 10;
 }
 j.assertEquals(a, 2);
-j.assertEquals(b, nil);
-j.assertEquals(c, nil);
+j.assertFalse(is_def(b));
+j.assertFalse(is_def(c));
   
 return a;

@@ -41,6 +41,61 @@ public abstract class BaseExpression implements Expression {
 
   private static final long serialVersionUID = 2819544277750883372L;
 
+  private static final int MAX_CLASS_SYMBOL_CACHE_SIZE = 64;
+
+  private static final class ClassSymbolNotFound {
+  }
+
+  private static final class ClassSymbolCacheKey {
+    private final String name;
+    private final Object context;
+    private final int hashCode;
+
+    private ClassSymbolCacheKey(final String name, final Object context) {
+      this.name = name;
+      this.context = context;
+      this.hashCode = 31 * name.hashCode() + context.hashCode();
+    }
+
+    @Override
+    public boolean equals(final Object obj) {
+      if (this == obj) {
+        return true;
+      }
+      if (!(obj instanceof ClassSymbolCacheKey)) {
+        return false;
+      }
+      ClassSymbolCacheKey other = (ClassSymbolCacheKey) obj;
+      return this.name.equals(other.name) && this.context.equals(other.context);
+    }
+
+    @Override
+    public int hashCode() {
+      return this.hashCode;
+    }
+  }
+
+  private static final class ClassSymbolCache {
+    private final ConcurrentHashMap<ClassSymbolCacheKey, Class<?>> entries =
+        new ConcurrentHashMap<ClassSymbolCacheKey, Class<?>>();
+
+    private Class<?> get(final ClassSymbolCacheKey key) {
+      return this.entries.get(key);
+    }
+
+    private synchronized Class<?> cache(final ClassSymbolCacheKey key, final Class<?> clazz) {
+      Class<?> cached = this.entries.get(key);
+      if (cached != null) {
+        return cached;
+      }
+      if (this.entries.size() >= MAX_CLASS_SYMBOL_CACHE_SIZE) {
+        return clazz;
+      }
+      this.entries.put(key, clazz);
+      return clazz;
+    }
+  }
+
   public static final String FUNC_PARAMS_VAR = "__funcs_args__";
   protected transient List<String> varNames;
   protected transient List<String> varFullNames;
@@ -53,6 +108,7 @@ public abstract class BaseExpression implements Expression {
   // cached compiled string segments for string interpolation.
   private transient ConcurrentHashMap<String, FutureTask<StringSegments>> stringSegs =
       new ConcurrentHashMap<String, FutureTask<StringSegments>>();
+  private transient volatile ClassSymbolCache classSymbolCache;
   // The function name list in expression
   private List<String> functionNames = Collections.emptyList();
 
@@ -75,6 +131,37 @@ public abstract class BaseExpression implements Expression {
 
   protected void setInstance(AviatorEvaluatorInstance instance) {
     this.instance = instance;
+  }
+
+  public Class<?> resolveClassSymbolIfPresent(final String name, final Env env) {
+    final Object context = env.getClassSymbolCacheContext();
+    if (context == null) {
+      return env.resolveClassSymbolIfPresentWithLegacyFallback(name, false);
+    }
+
+    final ClassSymbolCacheKey key = new ClassSymbolCacheKey(name, context);
+    ClassSymbolCache cache = this.classSymbolCache;
+    Class<?> clazz = cache == null ? null : cache.get(key);
+    if (clazz == null) {
+      Class<?> resolved = env.resolveClassSymbolIfPresentWithLegacyFallback(name, false);
+      clazz = resolved == null ? ClassSymbolNotFound.class : resolved;
+      clazz = getOrCreateClassSymbolCache().cache(key, clazz);
+    }
+    return clazz == ClassSymbolNotFound.class ? null : clazz;
+  }
+
+  private ClassSymbolCache getOrCreateClassSymbolCache() {
+    ClassSymbolCache cache = this.classSymbolCache;
+    if (cache == null) {
+      synchronized (this) {
+        cache = this.classSymbolCache;
+        if (cache == null) {
+          cache = new ClassSymbolCache();
+          this.classSymbolCache = cache;
+        }
+      }
+    }
+    return cache;
   }
 
   public BaseExpression(final AviatorEvaluatorInstance instance, final List<VariableMeta> vars,
@@ -455,6 +542,7 @@ public abstract class BaseExpression implements Expression {
     this.sourceFile = (String) input.readObject();
     this.lambdaBootstraps = (Map<String, LambdaFunctionBootstrap>) input.readObject();
     this.stringSegs = new ConcurrentHashMap<String, FutureTask<StringSegments>>();
+    this.classSymbolCache = null;
     this.functionNames = (List<String>) input.readObject();
   }
 

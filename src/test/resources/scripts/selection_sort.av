@@ -6,18 +6,18 @@ fn swap(data,i,j) {
 fn selection_sort(data) {
    let len = count(data);
    for i in range(0, len) {
-     let min = i;
+     let minIndex = i;
      for j in range(i+1, len) {
-        if data[j] < data[min] {
-           min = j;
+        if data[j] < data[minIndex] {
+           minIndex = j;
         }         
      }
-     swap(data, i, min);
+     swap(data, i, minIndex);
    }
    return data;
 }
-j.assertNull(len);
-j.assertNull(min);
-j.assertNull(data);
+j.assertFalse(is_def(len));
+j.assertFalse(is_def(minIndex));
+j.assertFalse(is_def(data));
 
 selection_sort(a)

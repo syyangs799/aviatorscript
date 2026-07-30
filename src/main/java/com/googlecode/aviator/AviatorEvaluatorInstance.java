@@ -1316,6 +1316,22 @@ public final class AviatorEvaluatorInstance {
    * @return
    */
   public AviatorFunction getFunction(final String name, final SymbolTable symbolTable) {
+    AviatorFunction function = this.getFunctionIfPresent(name);
+    if (function == null) {
+      // Returns a delegate function that will try to find the function from runtime
+      // env.
+      function = new RuntimeFunctionDelegator(name, symbolTable, this.functionMissing);
+    }
+    return function;
+  }
+
+  /**
+   * Retrieve a registered or dynamically loaded function, returning null when it is not found.
+   *
+   * @param name
+   * @return
+   */
+  public AviatorFunction getFunctionIfPresent(final String name) {
     AviatorFunction function = (AviatorFunction) this.funcMap.get(name);
     if (function == null && this.functionLoaders != null) {
       for (FunctionLoader loader : this.functionLoaders) {
@@ -1326,11 +1342,6 @@ public final class AviatorEvaluatorInstance {
           break;
         }
       }
-    }
-    if (function == null) {
-      // Returns a delegate function that will try to find the function from runtime
-      // env.
-      function = new RuntimeFunctionDelegator(name, symbolTable, this.functionMissing);
     }
     return function;
   }

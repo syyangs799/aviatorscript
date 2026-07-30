@@ -12,8 +12,10 @@ let tree = seq.list(seq.map(
     "children", seq.list(seq.map(
         "value", 2,
         "children", seq.list(seq.map(
-            "value", 3))), seq.map(
-        "value", 4))));
+            "value", 3,
+            "children", nil))), seq.map(
+        "value", 4,
+        "children", nil))));
 let values = seq.list();
 post_order(tree, values);
 

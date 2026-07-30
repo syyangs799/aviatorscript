@@ -8,10 +8,10 @@ sum = 0;
       let c = 4;
       sum = a + b +c;
     }
-    j.assertTrue(c == nil);
+    j.assertFalse(is_def(c));
   }
-   j.assertTrue(b == nil);
-   j.assertTrue(c == nil);
+   j.assertFalse(is_def(b));
+   j.assertFalse(is_def(c));
    j.assertTrue(a == 2);
 }
  j.assertTrue(a == 1);
