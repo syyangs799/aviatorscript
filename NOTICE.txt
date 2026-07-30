@@ -1,0 +1,16 @@
+Aviator Strict Fork 5.4.4-strict.1
+
+This distribution includes a modified version of AviatorScript.
+Upstream project: https://github.com/killme2008/aviatorscript
+Fork source: https://github.com/syyangs799/aviatorscript
+Upstream base: aviator-5.4.4 (ff85a2bc2c48f67334ef2c133b6eb999e5c6f1c4)
+Modifications: Copyright (C) 2026 syyangs799
+Modification date: 2026-07-31
+
+The AviatorScript library and this fork's library modifications are distributed
+under GNU LGPL version 2.1 or, at your option, any later version. See
+LICENSE-LGPL-2.1.txt, licenses.txt (LGPL 3.0), and LICENSE-GPL-3.0.txt.
+
+The exact corresponding source is included in the offline release under sources/.
+The proprietary application using this separate library is not part of the
+AviatorScript source distribution.

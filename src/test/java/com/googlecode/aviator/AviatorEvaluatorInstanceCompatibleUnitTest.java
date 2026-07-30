@@ -1,3 +1,7 @@
+/*
+ * Modified by syyangs799 on 2026-07-31 for strict undefined-variable lookup and related
+ * compatibility and performance behavior.
+ */
 package com.googlecode.aviator;
 
 import static com.googlecode.aviator.TestUtils.assertEquals;

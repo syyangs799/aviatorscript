@@ -12,6 +12,10 @@
  * You should have received a copy of the GNU Lesser General Public License along with this program;
  * if not, write to the Free Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  **/
+/*
+ * Modified by syyangs799 on 2026-07-31 for strict undefined-variable lookup and related
+ * compatibility and performance behavior.
+ */
 package com.googlecode.aviator.test.function;
 
 import static com.googlecode.aviator.TestUtils.assertArrayEquals;

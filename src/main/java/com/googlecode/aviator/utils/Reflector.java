@@ -9,6 +9,10 @@
  **/
 
 /* rich Apr 19, 2006 */
+/*
+ * Modified by syyangs799 on 2026-07-31 for strict undefined-variable lookup and related
+ * compatibility and performance behavior.
+ */
 package com.googlecode.aviator.utils;
 
 import java.lang.invoke.MethodHandle;

@@ -13,6 +13,10 @@
  * if not, write to the Free Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  **/
+/*
+ * Modified by syyangs799 on 2026-07-31 for strict undefined-variable lookup and related
+ * compatibility and performance behavior.
+ */
 package com.googlecode.aviator;
 
 import static com.googlecode.aviator.TestUtils.assertEquals;
@@ -43,6 +47,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.script.ScriptEngineManager;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.util.StringUtils;
@@ -378,6 +384,14 @@ public class AviatorEvaluatorInstanceUnitTest {
 
     assertEquals("answer", this.instance.execute("entry.key", env));
     assertEquals(42, this.instance.execute("entry.value", env));
+  }
+
+
+  @Test
+  public void testPerfBenchmarkSetupWithoutJavaScriptEngine() {
+    Assume.assumeTrue(new ScriptEngineManager().getEngineByName("js") == null);
+
+    new PerfBenchmark().init();
   }
 
 

@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> This repository is the `syyangs799` Aviator Strict fork, based on upstream
+> `aviator-5.4.4`. Use `io.github.syyangs799:aviator-strict:5.4.4-strict.1` for
+> strict undefined-variable lookup. See [USAGE.md](USAGE.md) and [NOTICE.txt](NOTICE.txt)
+> for integration, source, attribution, and LGPL redistribution requirements.
+
 # AviatorScript
 
 ![Build Status](https://github.com/killme2008/aviatorscript/actions/workflows/maven.yml/badge.svg)

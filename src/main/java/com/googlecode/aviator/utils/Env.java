@@ -20,6 +20,10 @@
  * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY
  * WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
+/*
+ * Modified by syyangs799 on 2026-07-31 for strict undefined-variable lookup and related
+ * compatibility and performance behavior.
+ */
 package com.googlecode.aviator.utils;
 
 import java.io.Serializable;

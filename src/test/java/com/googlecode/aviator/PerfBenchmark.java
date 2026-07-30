@@ -1,3 +1,7 @@
+/*
+ * Modified by syyangs799 on 2026-07-31 for strict undefined-variable lookup and related
+ * compatibility and performance behavior.
+ */
 package com.googlecode.aviator;
 
 import java.io.IOException;
@@ -322,6 +326,9 @@ public class PerfBenchmark {
     ScriptEngineManager manager = new ScriptEngineManager();
     try {
       ScriptEngine engine = manager.getEngineByName("js");
+      if (engine == null) {
+        return;
+      }
       engine.eval(
           "function testArith(paras){return (paras.A.ivalue+paras.B.ivalue-paras.C.ivalue)*paras.D.ivalue;}");
       this.arithInv = (Invocable) engine;

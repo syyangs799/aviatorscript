@@ -2,12 +2,12 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>com.googlecode.aviator</groupId>
-  <artifactId>aviator</artifactId>
-  <version>5.4.4</version>
-  <name>aviator</name>
-  <description>A high performance scripting language hosted on the JVM</description>
-  <url>https://github.com/killme2008/aviator</url>
+  <groupId>io.github.syyangs799</groupId>
+  <artifactId>aviator-strict</artifactId>
+  <version>5.4.4-strict.1</version>
+  <name>aviator-strict</name>
+  <description>AviatorScript fork with strict undefined-variable lookup</description>
+  <url>https://github.com/syyangs799/aviatorscript</url>
   <inceptionYear>2010</inceptionYear>
 
   <developers>
@@ -16,19 +16,30 @@
       <url>https://github.com/killme2008</url>
       <timezone>8</timezone>
     </developer>
+    <developer>
+      <name>syyangs799</name>
+      <url>https://github.com/syyangs799</url>
+      <timezone>8</timezone>
+    </developer>
   </developers>
   <scm>
-    <connection>scm:git:git@github.com:killme2008/aviator.git</connection>
-    <developerConnection>scm:git:git@github.com:killme2008/aviator.git</developerConnection>
-    <url>git@github.com:killme2008/aviator.git</url>
-    <tag>aviator-5.4.4</tag>
+    <connection>scm:git:https://github.com/syyangs799/aviatorscript.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/syyangs799/aviatorscript.git</developerConnection>
+    <url>https://github.com/syyangs799/aviatorscript</url>
+    <tag>aviator-5.4.4-strict.1</tag>
   </scm>
   <licenses>
     <license>
-      <name>GNU LESSER GENERAL PUBLIC LICENSE</name>
-      <url>http://www.gnu.org/licenses/lgpl.html</url>
+      <name>GNU Lesser General Public License v2.1 or later</name>
+      <url>https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html</url>
+      <distribution>repo</distribution>
     </license>
   </licenses>
+
+  <properties>
+    <maven.compiler.release>8</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
 
   <dependencies>
     <dependency>
@@ -112,12 +123,16 @@
       </plugin>
       <plugin>
 	<artifactId>maven-compiler-plugin</artifactId>
-	<version>3.8.1</version>
+	<version>3.15.0</version>
 	<configuration>
-	  <source>1.8</source>
-	  <target>1.8</target>
-	  <encoding>UTF-8</encoding>
+	  <release>${maven.compiler.release}</release>
+	  <encoding>${project.build.sourceEncoding}</encoding>
 	</configuration>
+      </plugin>
+      <plugin>
+	<groupId>org.apache.maven.plugins</groupId>
+	<artifactId>maven-surefire-plugin</artifactId>
+	<version>3.5.6</version>
       </plugin>
       <plugin>
 	<artifactId>maven-assembly-plugin</artifactId>
@@ -232,7 +247,7 @@
 		      <mainClass>com.googlecode.aviator.Main</mainClass>
 		    </transformer>
 		  </transformers>
-		  <outputFile>aviator.jar</outputFile>
+		  <outputFile>${project.build.directory}/${project.build.finalName}-all.jar</outputFile>
 		</configuration>
 	      </execution>
 	    </executions>
